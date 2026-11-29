@@ -1,0 +1,139 @@
+{
+  "RovixJS Application": {
+    "prefix": "rovix-app",
+    "body": [
+      "import { createNodeHttpApplication } from \"@rovixjs/node\";",
+      "import { createHttpErrorHandler } from \"@rovixjs/http\";",
+      "import { securityPreset } from \"@rovixjs/security\";",
+      "",
+      "export function createApp() {",
+      "  return createNodeHttpApplication({",
+      "    bodyParser: true,",
+      "    http: {",
+      "      handleRequestError: createHttpErrorHandler({",
+      "        environment: process.env[\"NODE_ENV\"] === \"production\" ? \"production\" : \"development\",",
+      "      }),",
+      "      host: \"127.0.0.1\",",
+      "      port: 3000,",
+      "    },",
+      "    routes: (routes) => {",
+      "      routes.use(securityPreset());",
+      "      $0",
+      "    }",
+      "  });",
+      "}"
+    ],
+    "description": "Create a RovixJS Node HTTP application"
+  },
+  "RovixJS Feature": {
+    "prefix": "rovix-feature",
+    "body": [
+      "import { defineFeature } from \"@rovixjs/core\";",
+      "import type { NodeHttpRequest } from \"@rovixjs/node\";",
+      "import type { RouteRegistry } from \"@rovixjs/router\";",
+      "",
+      "export const ${1:featureName}Feature = defineFeature({",
+      "  name: \"${2:feature-name}\",",
+      "  providers: [$3],",
+      "  exports: [$4]",
+      "});",
+      "",
+      "export function register${5:FeatureName}Routes(routes: RouteRegistry<NodeHttpRequest>): void {",
+      "  routes.get(\"/api/${2:feature-name}\", (ctx) => {",
+      "    return ctx.json({ ok: true });",
+      "  });",
+      "}"
+    ],
+    "description": "Define a RovixJS domain feature with route registration"
+  },
+  "RovixJS Functional Route": {
+    "prefix": "rovix-route-fn",
+    "body": [
+      "routes.${1|get,post,put,patch,delete|}(\"/${2:api/resource}\", async (ctx) => {",
+      "  $0",
+      "  return ctx.json({ ok: true });",
+      "});"
+    ],
+    "description": "Register a functional RovixJS route"
+  },
+  "RovixJS Class Route": {
+    "prefix": "rovix-route-class",
+    "body": [
+      "import type { HttpResponse } from \"@rovixjs/http\";",
+      "import type { NodeHttpRequest } from \"@rovixjs/node\";",
+      "import type { RouteContext } from \"@rovixjs/router\";",
+      "",
+      "export class ${1:Resource}Route {",
+      "  static readonly prefix = \"/api/${2:resource}\";",
+      "  static readonly routes = {",
+      "    \"GET /\": \"list\",",
+      "    \"GET /:id\": \"getById\"",
+      "  } as const;",
+      "",
+      "  async list(ctx: RouteContext<NodeHttpRequest>): Promise<HttpResponse> {",
+      "    $0",
+      "    return ctx.json({ items: [] });",
+      "  }",
+      "",
+      "  async getById(ctx: RouteContext<NodeHttpRequest>): Promise<HttpResponse> {",
+      "    return ctx.json({ id: ctx.params[\"id\"] });",
+      "  }",
+      "}"
+    ],
+    "description": "Create a RovixJS class-based route declaration"
+  },
+  "RovixJS DI Token": {
+    "prefix": "rovix-token",
+    "body": [
+      "import { createToken } from \"@rovixjs/core\";",
+      "",
+      "export const ${1:SERVICE_TOKEN} = createToken<${2:ServiceType}>(\"${3:ServiceName}\");"
+    ],
+    "description": "Create a branded RovixJS dependency injection token"
+  },
+  "RovixJS Service with Constructor DI": {
+    "prefix": "rovix-service-di",
+    "body": [
+      "export class ${1:Example}Service {",
+      "  static readonly inject = [${2:DEPENDENCY_TOKEN}] as const;",
+      "",
+      "  private readonly ${3:dependency}: ${4:DependencyType};",
+      "",
+      "  constructor(${3:dependency}: ${4:DependencyType}) {",
+      "    this.${3:dependency} = ${3:dependency};",
+      "  }",
+      "",
+      "  $0",
+      "}"
+    ],
+    "description": "Create a class service using RovixJS zero-decorator constructor DI"
+  },
+  "RovixJS Provider": {
+    "prefix": "rovix-provider",
+    "body": [
+      "defineProvider({",
+      "  provide: ${1:TOKEN},",
+      "  useClass: ${2:Implementation},",
+      "  inject: [${3}],",
+      "  scope: \"${4|singleton,transient,request|}\"",
+      "})"
+    ],
+    "description": "Define a RovixJS DI provider"
+  },
+  "RovixJS Middleware": {
+    "prefix": "rovix-middleware",
+    "body": [
+      "import type { HttpMiddleware } from \"@rovixjs/http\";",
+      "import type { NodeHttpRequest } from \"@rovixjs/node\";",
+      "import type { RouteContext } from \"@rovixjs/router\";",
+      "",
+      "export function ${1:custom}Middleware(): HttpMiddleware<RouteContext<NodeHttpRequest>> {",
+      "  return async (context, next) => {",
+      "    $0",
+      "    return next();",
+      "  };",
+      "}"
+    ],
+    "description": "Create a RovixJS HTTP middleware"
+  }
+}

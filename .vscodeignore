@@ -1,0 +1,16 @@
+.github/**
+.vscode/**
+src/**
+tests/**
+coverage/**
+node_modules/**
+.gitignore
+.prettierrc.json
+eslint.config.mjs
+esbuild.config.mjs
+tsconfig.json
+tsconfig.lint.json
+vitest.config.ts
+MIGRATION_REPORT.md
+**/*.tsbuildinfo
+**/*.map

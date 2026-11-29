@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build and test artifacts
+dist/
+out/
+coverage/
+*.vsix
+*.tsbuildinfo
+
+# Logs and local environment
+*.log
+.env
+.env.*
+!.env.example
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+*.tmp
+*.swp

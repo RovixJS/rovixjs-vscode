@@ -1,0 +1,206 @@
+{
+  "name": "rovixjs-vscode",
+  "displayName": "RovixJS",
+  "description": "Official Visual Studio Code extension for RovixJS: route and feature explorer, CLI code generation, workspace diagnostics, snippets, and DI navigation.",
+  "version": "0.1.0",
+  "publisher": "rovixjs",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "./dist/extension.cjs",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RovixJS/rovixjs-vscode.git"
+  },
+  "homepage": "https://rovixjs.dev",
+  "bugs": {
+    "url": "https://github.com/RovixJS/rovixjs-vscode/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=20.18.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Other"
+  ],
+  "keywords": [
+    "rovixjs",
+    "nodejs",
+    "typescript",
+    "backend",
+    "api",
+    "dependency-injection"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In untrusted workspaces, CLI execution is disabled. Snippets remain available and no project code is executed."
+    }
+  },
+  "activationEvents": [
+    "workspaceContains:package.json",
+    "onCommand:rovix.generate",
+    "onCommand:rovix.doctor",
+    "onCommand:rovix.refreshWorkspace",
+    "onCommand:rovix.checkCliCompatibility",
+    "onCommand:rovix.openRelatedFile"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "rovix.generate",
+        "title": "RovixJS: Generate Component",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rovix.doctor",
+        "title": "RovixJS: Run Project Doctor",
+        "icon": "$(heart)"
+      },
+      {
+        "command": "rovix.refreshWorkspace",
+        "title": "RovixJS: Refresh Routes & Features",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "rovix.checkCliCompatibility",
+        "title": "RovixJS: Check CLI Protocol Compatibility"
+      },
+      {
+        "command": "rovix.openRelatedFile",
+        "title": "RovixJS: Open Related Feature File",
+        "icon": "$(go-to-file)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "rovixjs",
+          "title": "RovixJS",
+          "icon": "$(symbol-event)"
+        }
+      ]
+    },
+    "views": {
+      "rovixjs": [
+        {
+          "id": "rovixRoutes",
+          "name": "Routes"
+        },
+        {
+          "id": "rovixFeatures",
+          "name": "Features & DI"
+        },
+        {
+          "id": "rovixDiagnostics",
+          "name": "Project Health"
+        }
+      ]
+    },
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "rovix.generate",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "rovix.openRelatedFile",
+          "when": "resourceExtname == .ts || resourceExtname == .mts || resourceExtname == .js || resourceExtname == .mjs",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "rovix.refreshWorkspace",
+          "when": "view == rovixRoutes || view == rovixFeatures",
+          "group": "navigation"
+        },
+        {
+          "command": "rovix.doctor",
+          "when": "view == rovixDiagnostics",
+          "group": "navigation"
+        }
+      ]
+    },
+    "snippets": [
+      {
+        "language": "typescript",
+        "path": "./snippets/rovixjs.code-snippets"
+      },
+      {
+        "language": "javascript",
+        "path": "./snippets/rovixjs.code-snippets"
+      }
+    ],
+    "configuration": {
+      "title": "RovixJS",
+      "properties": {
+        "rovix.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a custom rovix CLI executable or bin/rovix.js script."
+        },
+        "rovix.maxInspectFiles": {
+          "type": "number",
+          "default": 500,
+          "minimum": 1,
+          "maximum": 5000,
+          "description": "Maximum number of source files scanned during static workspace inspection."
+        },
+        "rovix.enableDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable editor diagnostics from rovix inspect and rovix doctor."
+        },
+        "rovix.enableCompletions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable framework-aware RovixJS completions and DI token suggestions."
+        },
+        "rovix.preferredStyle": {
+          "type": "string",
+          "enum": [
+            "functional",
+            "class"
+          ],
+          "default": "functional",
+          "description": "Default programming style preselected in the generate prompt."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "npm run compile",
+    "clean": "node -e \"import('node:fs/promises').then(fs => fs.rm('dist', { recursive: true, force: true }))\"",
+    "compile": "tsc -p tsconfig.json && node esbuild.config.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint . --max-warnings 0",
+    "package": "vsce package --no-dependencies",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "watch": "tsc -w -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.10.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^10.14.0",
+    "eslint-plugin-import-x": "^4.16.1",
+    "globals": "^17.14.0",
+    "prettier": "^3.9.10",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^4.1.0"
+  }
+}
