@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 
+import { resolveSafeWorkspacePath } from "./cli-protocol.js";
 import {
   refreshWorkspaceView,
   runCheckCompatibilityCommand,
@@ -48,6 +49,7 @@ interface NativeVsCodeModule {
   readonly Location: new (uri: VsCodeUri, range: VsCodeRange) => VsCodeLocation;
   readonly Position: new (line: number, character: number) => VsCodePosition;
   readonly Range: new (start: VsCodePosition, end: VsCodePosition) => VsCodeRange;
+  readonly SnippetString: new (value?: string) => unknown;
   readonly TreeItem: new (label: string, collapsibleState?: 0 | 1 | 2) => VsCodeTreeItem;
   readonly Uri: {
     file(path: string): VsCodeUri;
@@ -131,7 +133,10 @@ function createNativeVsCodeHost(): VsCodeHost {
                 const native = new vs.CompletionItem(item.label, item.kind);
                 native.detail = item.detail;
                 native.documentation = item.documentation;
-                native.insertText = item.insertText;
+                native.insertText =
+                  item.isSnippet === true && item.insertText !== undefined
+                    ? (new vs.SnippetString(item.insertText) as string)
+                    : item.insertText;
                 native.sortText = item.sortText;
                 return native;
               });
@@ -172,13 +177,20 @@ export async function activate(
   context: VsCodeExtensionContext,
   injectedHost?: VsCodeHost,
 ): Promise<ExtensionState> {
+  if (activeRefreshTimer !== undefined) {
+    clearTimeout(activeRefreshTimer);
+    activeRefreshTimer = undefined;
+  }
+
   const host = injectedHost ?? createNativeVsCodeHost();
   const outputChannel = host.window.createOutputChannel("RovixJS");
   const diagnosticCollection = host.languages.createDiagnosticCollection("rovixjs");
   const routesTree = new RovixRoutesTreeProvider(host);
   const featuresTree = new RovixFeaturesTreeProvider(host);
   const diagnosticsTree = new RovixDiagnosticsTreeProvider(host);
-  const completionProvider = new RovixCompletionProvider();
+  const completionProvider = new RovixCompletionProvider(() =>
+    host.workspace.getConfiguration("rovix").get<boolean>("enableCompletions", true),
+  );
   const definitionProvider = new RovixTokenDefinitionProvider(host);
 
   const state: ExtensionState = {
@@ -220,22 +232,20 @@ export async function activate(
     { language: "javascript", scheme: "file" },
   ] as const;
 
-  const config = host.workspace.getConfiguration("rovix");
-  const enableCompletions = config.get<boolean>("enableCompletions", true);
-
   context.subscriptions.push(
     outputChannel,
     diagnosticCollection,
     host.window.registerTreeDataProvider("rovixRoutes", routesTree),
     host.window.registerTreeDataProvider("rovixFeatures", featuresTree),
     host.window.registerTreeDataProvider("rovixDiagnostics", diagnosticsTree),
+    host.languages.registerCompletionItemProvider(docSelector, completionProvider, ".", "["),
     host.languages.registerDefinitionProvider(docSelector, definitionProvider),
     host.commands.registerCommand("rovix.refreshWorkspace", () =>
       refreshWorkspaceView(host, state, { includeDoctor: false, silent: false }),
     ),
     host.commands.registerCommand("rovix.doctor", () => runDoctorCommand(host, state)),
     host.commands.registerCommand("rovix.generate", (targetUri?: unknown) =>
-      runGenerateCommand(host, state, targetUri as { readonly fsPath?: string | undefined }),
+      runGenerateCommand(host, state, targetUri),
     ),
     host.commands.registerCommand("rovix.checkCliCompatibility", () =>
       runCheckCompatibilityCommand(host, state),
@@ -244,10 +254,25 @@ export async function activate(
     host.commands.registerCommand(
       "rovix.navigateToLocation",
       async (filePath: unknown, line: unknown, column: unknown) => {
-        if (typeof filePath !== "string") return;
-        const lineIdx = typeof line === "number" && line > 0 ? line - 1 : 0;
-        const colIdx = typeof column === "number" && column > 0 ? column - 1 : 0;
-        const uri = host.uriFile(filePath);
+        if (typeof filePath !== "string" || filePath.trim().length === 0) return;
+        const folders = host.workspace.workspaceFolders;
+        let resolvedPath = filePath;
+        if (folders !== undefined && folders.length > 0) {
+          const safeInFolder = folders
+            .map((folder) => resolveSafeWorkspacePath(folder.uri.fsPath, filePath))
+            .find((candidate): candidate is string => candidate !== undefined);
+          if (safeInFolder === undefined) {
+            return;
+          }
+          resolvedPath = safeInFolder;
+        }
+        const lineIdx =
+          typeof line === "number" && Number.isFinite(line) && line > 0 ? Math.floor(line) - 1 : 0;
+        const colIdx =
+          typeof column === "number" && Number.isFinite(column) && column > 0
+            ? Math.floor(column) - 1
+            : 0;
+        const uri = host.uriFile(resolvedPath);
         await host.window.showTextDocument(uri, {
           selection: {
             end: { character: colIdx, line: lineIdx },
@@ -260,12 +285,6 @@ export async function activate(
       void runTrackedRefresh({ includeDoctor: true, silent: true });
     }),
   );
-
-  if (enableCompletions) {
-    context.subscriptions.push(
-      host.languages.registerCompletionItemProvider(docSelector, completionProvider, ".", "["),
-    );
-  }
 
   const watcher = host.workspace.createFileSystemWatcher("**/*.{ts,mts,js,mjs}");
   const onWatchEvent = (uri: VsCodeUri): void => {
@@ -289,6 +308,7 @@ export function deactivate(): void {
     clearTimeout(activeRefreshTimer);
     activeRefreshTimer = undefined;
   }
+  activeRefreshPromise = undefined;
   activeState = undefined;
 }
 

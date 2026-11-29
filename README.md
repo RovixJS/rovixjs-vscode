@@ -103,10 +103,12 @@ npm run lint
 npm run typecheck
 npm run compile
 npm test
+npm run package
 ```
 
 - `npm run compile` runs `tsc -p tsconfig.json` (type declarations + ESM test target) and `node esbuild.config.mjs` (bundles `dist/extension.cjs` for the VS Code Extension Host).
-- `npm test` runs the Vitest suite (`tests/extension.test.ts`), covering Workspace Trust, CLI protocol `v1.0.0` subprocess integration, completions, navigation, secret redaction, strict TypeScript snippet compilation, and `dist/extension.cjs` bundle loading.
+- `npm test` runs the Vitest suite (`tests/*.test.ts`), covering Workspace Trust, CLI protocol `v1.0.0` subprocess integration, completions, navigation, secret redaction, security boundaries, strict TypeScript snippet compilation, and `dist/extension.cjs` bundle loading.
+- `npm run package` builds the distributable `.vsix` archive via `@vscode/vsce` (`npx vsce ls` verifies packaged runtime files).
 
 ---
 

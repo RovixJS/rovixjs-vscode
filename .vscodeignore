@@ -4,6 +4,8 @@ src/**
 tests/**
 coverage/**
 node_modules/**
+dist/**/*.js
+dist/**/*.d.ts
 .gitignore
 .prettierrc.json
 eslint.config.mjs
@@ -11,6 +13,9 @@ esbuild.config.mjs
 tsconfig.json
 tsconfig.lint.json
 vitest.config.ts
+CONTRIBUTING.md
 MIGRATION_REPORT.md
+PHASE_13_RELEASE_READINESS_REPORT.md
 **/*.tsbuildinfo
 **/*.map
+*.vsix

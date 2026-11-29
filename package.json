@@ -6,6 +6,11 @@
   "publisher": "rovixjs",
   "license": "UNLICENSED",
   "private": true,
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
   "type": "module",
   "main": "./dist/extension.cjs",
   "exports": {
@@ -186,7 +191,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
-    "package": "vsce package --no-dependencies",
+    "package": "vsce package",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "watch": "tsc -w -p tsconfig.json"
@@ -194,6 +199,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.10.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.25.0",
     "eslint": "^10.14.0",
     "eslint-plugin-import-x": "^4.16.1",

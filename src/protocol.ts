@@ -1,15 +1,16 @@
 import { execFile } from "node:child_process";
 import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import type {
-  CliProtocolHandshake,
-  DoctorReport,
-  GeneratorType,
-  InspectReport,
-  ProgrammingStyle,
+import {
+  redactInspectSecrets,
+  type CliProtocolHandshake,
+  type DoctorReport,
+  type GeneratorType,
+  type InspectReport,
+  type ProgrammingStyle,
 } from "./cli-protocol.js";
 
 const execFileAsync = promisify(execFile);
@@ -104,6 +105,16 @@ export function checkProtocolCompatibility(
     };
   }
 
+  if (!handshake.capabilities.staticInspect) {
+    return {
+      cliVersion: handshake.cliVersion,
+      compatible: false,
+      message: `CLI v${handshake.cliVersion} does not support staticInspect capability required by this extension.`,
+      protocolVersion: handshake.protocolVersion,
+      remediation: "Upgrade @rovixjs/cli to a version supporting staticInspect.",
+    };
+  }
+
   return {
     cliVersion: handshake.cliVersion,
     compatible: true,
@@ -120,6 +131,12 @@ export type CliRunnerFn = (
   cwd: string,
 ) => Promise<{ readonly exitCode: number; readonly stderr: string; readonly stdout: string }>;
 
+const UNSAFE_WINDOWS_BATCH_CHARS = /[\r\n\0&|<>^%!"]/;
+
+function quoteWindowsBatchToken(token: string): string {
+  return /\s/.test(token) ? `"${token}"` : token;
+}
+
 async function defaultCliRunner(
   command: string,
   args: readonly string[],
@@ -127,11 +144,39 @@ async function defaultCliRunner(
 ): Promise<{ readonly exitCode: number; readonly stderr: string; readonly stdout: string }> {
   try {
     const needsWindowsBatchShell = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
+    if (needsWindowsBatchShell) {
+      for (const token of [command, ...args]) {
+        if (UNSAFE_WINDOWS_BATCH_CHARS.test(token)) {
+          return {
+            exitCode: 1,
+            stderr: "Refused to execute Windows batch CLI with unsafe shell characters.",
+            stdout: "",
+          };
+        }
+      }
+      const cmdExe = process.env["ComSpec"] ?? "cmd.exe";
+      const commandLine = [command, ...args].map(quoteWindowsBatchToken).join(" ");
+      const result = await execFileAsync(cmdExe, ["/d", "/s", "/c", `"${commandLine}"`], {
+        cwd,
+        encoding: "utf8",
+        maxBuffer: MAX_CLI_BUFFER_BYTES,
+        shell: false,
+        timeout: DEFAULT_CLI_TIMEOUT_MS,
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      });
+      return {
+        exitCode: 0,
+        stderr: result.stderr,
+        stdout: result.stdout,
+      };
+    }
+
     const result = await execFileAsync(command, [...args], {
       cwd,
       encoding: "utf8",
       maxBuffer: MAX_CLI_BUFFER_BYTES,
-      shell: needsWindowsBatchShell,
+      shell: false,
       timeout: DEFAULT_CLI_TIMEOUT_MS,
       windowsHide: true,
     });
@@ -143,14 +188,19 @@ async function defaultCliRunner(
   } catch (error: unknown) {
     const err = error as {
       code?: number | string | undefined;
+      killed?: boolean | undefined;
       message?: string | undefined;
       stderr?: string | undefined;
       stdout?: string | undefined;
     };
     const exitCode = typeof err.code === "number" ? err.code : 1;
+    const isTimeout = err.killed === true || err.code === "ETIMEDOUT";
+    const rawDetail = isTimeout
+      ? `RovixJS CLI command timed out after ${String(DEFAULT_CLI_TIMEOUT_MS)}ms.`
+      : (err.stderr ?? err.message ?? "CLI execution failed");
     return {
       exitCode,
-      stderr: err.stderr ?? err.message ?? "CLI execution failed",
+      stderr: redactInspectSecrets(rawDetail),
       stdout: err.stdout ?? "",
     };
   }
@@ -162,10 +212,13 @@ export async function resolveCliExecutable(
 ): Promise<{ readonly argsPrefix: readonly string[]; readonly executable: string }> {
   if (configuredCliPath !== undefined && configuredCliPath.trim().length > 0) {
     const trimmed = configuredCliPath.trim();
+    const hasPathSeparator = trimmed.includes("/") || trimmed.includes("\\");
+    const resolvedConfigured =
+      hasPathSeparator && !isAbsolute(trimmed) ? resolve(workspaceRoot, trimmed) : trimmed;
     if (trimmed.endsWith(".js") || trimmed.endsWith(".mjs")) {
-      return { argsPrefix: [trimmed], executable: process.execPath };
+      return { argsPrefix: [resolvedConfigured], executable: process.execPath };
     }
-    return { argsPrefix: [], executable: trimmed };
+    return { argsPrefix: [], executable: resolvedConfigured };
   }
 
   let currentDir = resolve(workspaceRoot);
@@ -188,7 +241,7 @@ export async function resolveCliExecutable(
   }
 
   const require = createRequire(import.meta.url);
-  for (const pkgName of ["@rovixjs/cli/package.json", "./cli-protocol.js/package.json"]) {
+  for (const pkgName of ["@rovixjs/cli/package.json", "@rovixjs-internal/cli/package.json"]) {
     try {
       const pkgJsonPath = require.resolve(pkgName);
       const binPath = join(dirname(pkgJsonPath), "bin", "rovix.js");
@@ -196,6 +249,21 @@ export async function resolveCliExecutable(
       return { argsPrefix: [binPath], executable: process.execPath };
     } catch {
       // Not resolved via extension dependencies
+    }
+  }
+
+  if (process.platform === "win32") {
+    const pathEntries = (process.env["PATH"] ?? "").split(delimiter).filter(Boolean);
+    for (const dir of pathEntries) {
+      for (const scopeDir of ["@rovixjs", "@rovixjs-internal"]) {
+        const globalJs = join(dir, "node_modules", scopeDir, "cli", "bin", "rovix.js");
+        try {
+          await access(globalJs);
+          return { argsPrefix: [globalJs], executable: process.execPath };
+        } catch {
+          // Continue searching PATH entries
+        }
+      }
     }
   }
 
@@ -253,7 +321,7 @@ export class RovixCliClient {
 
     const detail = execResult.stderr.trim() || execResult.stdout.trim() || "Empty CLI response.";
     return {
-      error: detail,
+      error: redactInspectSecrets(detail),
       exitCode: execResult.exitCode,
       ok: false,
     };
@@ -262,11 +330,18 @@ export class RovixCliClient {
   async checkCompatibility(): Promise<CliCompatibilityResult> {
     const res = await this.invoke<CliProtocolHandshake>(["protocol", "--json"]);
     if (!res.ok || res.data === undefined) {
+      const rawError = res.error ?? "";
+      const isMissingExecutable =
+        /\bENOENT\b/i.test(rawError) ||
+        /not recognized as an internal or external command/i.test(rawError) ||
+        /command not found/i.test(rawError) ||
+        /Cannot find module/i.test(rawError);
       return {
         compatible: false,
-        message:
-          res.error ??
-          "Failed to query rovix CLI protocol handshake. Ensure @rovixjs/cli is installed.",
+        message: isMissingExecutable
+          ? `RovixJS CLI executable was not found. (${rawError})`
+          : rawError ||
+            "Failed to query rovix CLI protocol handshake. Ensure @rovixjs/cli is installed.",
         remediation:
           "Install @rovixjs/cli as a devDependency or configure 'rovix.cliPath' in VS Code settings.",
       };
@@ -284,12 +359,16 @@ export class RovixCliClient {
   }
 
   async inspect(maxFiles = 500): Promise<CliCommandResult<InspectReport>> {
+    const clampedMaxFiles = Math.max(
+      1,
+      Math.min(5000, Math.floor(Number.isFinite(maxFiles) ? maxFiles : 500)),
+    );
     return this.invoke<InspectReport>([
       "inspect",
       "--cwd",
       this.workspaceRoot,
       "--max-files",
-      String(maxFiles),
+      String(clampedMaxFiles),
       "--json",
     ]);
   }

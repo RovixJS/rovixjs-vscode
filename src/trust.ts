@@ -37,6 +37,10 @@ export function assertTrustedWorkspace(isTrusted: boolean): void {
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * Non-executing static check to determine whether a workspace root declares RovixJS dependencies.
  */
@@ -54,9 +58,9 @@ export async function detectRovixWorkspace(
     };
   }
 
-  let pkg: Record<string, unknown>;
+  let pkg: unknown;
   try {
-    pkg = JSON.parse(raw) as Record<string, unknown>;
+    pkg = JSON.parse(raw) as unknown;
   } catch {
     return {
       detected: false,
@@ -64,9 +68,16 @@ export async function detectRovixWorkspace(
     };
   }
 
-  const deps = (pkg["dependencies"] ?? {}) as Record<string, unknown>;
-  const devDeps = (pkg["devDependencies"] ?? {}) as Record<string, unknown>;
-  const peerDeps = (pkg["peerDependencies"] ?? {}) as Record<string, unknown>;
+  if (!isPlainRecord(pkg)) {
+    return {
+      detected: false,
+      reason: "Workspace package.json must be a JSON object.",
+    };
+  }
+
+  const deps = isPlainRecord(pkg["dependencies"]) ? pkg["dependencies"] : {};
+  const devDeps = isPlainRecord(pkg["devDependencies"]) ? pkg["devDependencies"] : {};
+  const peerDeps = isPlainRecord(pkg["peerDependencies"]) ? pkg["peerDependencies"] : {};
   const keys = [...Object.keys(deps), ...Object.keys(devDeps), ...Object.keys(peerDeps)];
 
   if (keys.some((key) => key.startsWith("@rovixjs/"))) {

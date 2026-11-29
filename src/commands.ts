@@ -1,14 +1,25 @@
 import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 
-import { DEFAULT_GENERATOR_TYPES, DEFAULT_PROGRAMMING_STYLES } from "./cli-protocol.js";
+import {
+  DEFAULT_GENERATOR_TYPES,
+  DEFAULT_PROGRAMMING_STYLES,
+  redactInspectSecrets,
+  resolveSafeWorkspacePath,
+  validateGeneratorInputName,
+} from "./cli-protocol.js";
 import {
   applyWorkspaceDiagnostics,
   type DiagnosticTreeEntry,
   type RovixDiagnosticsTreeProvider,
 } from "./diagnostics.js";
 import { findRelatedFiles } from "./navigation.js";
-import { RovixCliClient, type CliCompatibilityResult } from "./protocol.js";
+import {
+  EXPECTED_CLI_PROTOCOL_MAJOR,
+  EXTENSION_SUPPORTED_PROTOCOL_RANGE,
+  RovixCliClient,
+  type CliCompatibilityResult,
+} from "./protocol.js";
 import {
   detectRovixWorkspace,
   evaluateWorkspaceTrust,
@@ -27,14 +38,27 @@ export interface ExtensionState {
   readonly diagnosticCollection: VsCodeDiagnosticCollection;
   readonly diagnosticsTree: RovixDiagnosticsTreeProvider;
   readonly featuresTree: RovixFeaturesTreeProvider;
+  lastCompatCliPath?: string | undefined;
   lastCompatibility?: CliCompatibilityResult | undefined;
+  lastDoctorHealthy?: boolean | undefined;
   lastInspectReport?: InspectReport | undefined;
   readonly outputChannel: VsCodeOutputChannel;
   readonly routesTree: RovixRoutesTreeProvider;
 }
 
-export function getWorkspaceRoot(host: VsCodeHost): string | undefined {
-  return host.workspace.workspaceFolders?.[0]?.uri.fsPath;
+export function getWorkspaceRoot(host: VsCodeHost, candidatePath?: string): string | undefined {
+  const folders = host.workspace.workspaceFolders;
+  if (folders === undefined || folders.length === 0) {
+    return undefined;
+  }
+  if (candidatePath !== undefined && candidatePath.length > 0) {
+    for (const folder of folders) {
+      if (resolveSafeWorkspacePath(folder.uri.fsPath, candidatePath) !== undefined) {
+        return folder.uri.fsPath;
+      }
+    }
+  }
+  return folders[0]?.uri.fsPath;
 }
 
 export function createCliClientForWorkspace(
@@ -107,33 +131,48 @@ export async function refreshWorkspaceView(
   }
 
   const client = createCliClientForWorkspace(host, workspaceRoot);
-  const compat = await client.checkCompatibility();
-  state.lastCompatibility = compat;
+  const canReuseCompatibility =
+    options.silent === true &&
+    state.lastCompatibility?.compatible === true &&
+    state.lastCompatCliPath === configuredCliPath;
 
-  if (!compat.compatible) {
-    state.outputChannel.appendLine(`[compatibility] ${compat.message}`);
-    state.diagnosticsTree.setEntries([
-      {
-        label: compat.message,
-        remediation: compat.remediation,
-        severity: "error",
-        source: "compatibility",
-      },
-    ]);
-    if (!options.silent) {
-      await host.window.showErrorMessage(
-        compat.remediation ? `${compat.message} ${compat.remediation}` : compat.message,
-      );
+  if (!canReuseCompatibility) {
+    const compat = await client.checkCompatibility();
+    state.lastCompatibility = compat;
+    state.lastCompatCliPath = configuredCliPath;
+
+    if (!compat.compatible) {
+      const safeMessage = redactInspectSecrets(compat.message);
+      const safeRemediation =
+        compat.remediation !== undefined ? redactInspectSecrets(compat.remediation) : undefined;
+      state.outputChannel.appendLine(`[compatibility] ${safeMessage}`);
+      state.diagnosticsTree.setEntries([
+        {
+          label: safeMessage,
+          remediation: safeRemediation,
+          severity: "error",
+          source: "compatibility",
+        },
+      ]);
+      if (!options.silent) {
+        await host.window.showErrorMessage(
+          safeRemediation ? `${safeMessage} ${safeRemediation}` : safeMessage,
+        );
+      }
+      return false;
     }
-    return false;
   }
 
-  const maxFiles = config.get<number>("maxInspectFiles", 500);
+  const rawMaxFiles = config.get<number>("maxInspectFiles", 500);
+  const maxFiles = Math.max(
+    1,
+    Math.min(5000, Math.floor(Number.isFinite(rawMaxFiles) ? rawMaxFiles : 500)),
+  );
   const enableDiagnostics = config.get<boolean>("enableDiagnostics", true);
 
   const inspectResult = await client.inspect(maxFiles);
   if (!inspectResult.ok || inspectResult.data === undefined) {
-    const errDetail = inspectResult.error ?? "Unknown error";
+    const errDetail = redactInspectSecrets(inspectResult.error ?? "Unknown error");
     state.outputChannel.appendLine(`[inspect] Failed: ${errDetail}`);
     state.routesTree.setReport(undefined);
     state.featuresTree.setReport(undefined);
@@ -148,10 +187,36 @@ export async function refreshWorkspaceView(
         source: "inspect",
       },
     ]);
+    if (!options.silent) {
+      await host.window.showErrorMessage(`RovixJS inspection failed: ${errDetail}`);
+    }
     return false;
   }
 
   const inspectReport = inspectResult.data;
+  const rawProtocolVersion =
+    typeof inspectReport.protocolVersion === "string" ? inspectReport.protocolVersion : "";
+  const inspectMajorMatch = /^(\d+)\./.exec(rawProtocolVersion);
+  const inspectMajor = inspectMajorMatch ? Number.parseInt(inspectMajorMatch[1] ?? "0", 10) : NaN;
+  if (inspectMajor !== EXPECTED_CLI_PROTOCOL_MAJOR) {
+    const mismatchMsg = `Incompatible CLI protocol version "${rawProtocolVersion}". Extension requires protocol ${EXTENSION_SUPPORTED_PROTOCOL_RANGE}.`;
+    state.lastCompatibility = {
+      cliVersion: inspectReport.cliVersion,
+      compatible: false,
+      message: mismatchMsg,
+      protocolVersion: inspectReport.protocolVersion,
+    };
+    state.outputChannel.appendLine(`[compatibility] ${mismatchMsg}`);
+    state.diagnosticsTree.setEntries([
+      {
+        label: mismatchMsg,
+        severity: "error",
+        source: "compatibility",
+      },
+    ]);
+    return false;
+  }
+
   state.lastInspectReport = inspectReport;
   state.routesTree.setReport(inspectReport);
   state.featuresTree.setReport(inspectReport);
@@ -160,6 +225,11 @@ export async function refreshWorkspaceView(
 
   const doctorResult = options.includeDoctor ? await client.doctor() : undefined;
   const doctorReport = doctorResult?.data;
+  if (doctorReport !== undefined) {
+    state.lastDoctorHealthy = doctorReport.isHealthy;
+  } else if (options.includeDoctor) {
+    state.lastDoctorHealthy = false;
+  }
 
   if (enableDiagnostics) {
     applyWorkspaceDiagnostics(host, state.diagnosticCollection, workspaceRoot, {
@@ -172,24 +242,43 @@ export async function refreshWorkspaceView(
 
   const treeEntries: DiagnosticTreeEntry[] = [];
   for (const diag of inspectReport.diagnostics) {
+    const safeFile =
+      diag.file === "."
+        ? undefined
+        : resolveSafeWorkspacePath(inspectReport.projectRoot, diag.file);
     treeEntries.push({
-      file: diag.file === "." ? undefined : join(inspectReport.projectRoot, diag.file),
-      label: `${diag.code}: ${diag.message}`,
-      remediation: diag.remediation,
+      column: diag.column,
+      file: safeFile,
+      label: redactInspectSecrets(`${diag.code}: ${diag.message}`),
+      line: diag.line,
+      remediation:
+        diag.remediation !== undefined ? redactInspectSecrets(diag.remediation) : undefined,
       severity: diag.severity,
       source: "inspect",
     });
   }
   if (doctorReport !== undefined) {
     for (const diag of doctorReport.diagnostics) {
+      const safeFile =
+        diag.file !== undefined ? resolveSafeWorkspacePath(workspaceRoot, diag.file) : undefined;
       treeEntries.push({
-        file: diag.file,
-        label: `${diag.title}: ${diag.message}`,
-        remediation: diag.remediation,
+        file: safeFile,
+        label: redactInspectSecrets(`${diag.title}: ${diag.message}`),
+        remediation:
+          diag.remediation !== undefined ? redactInspectSecrets(diag.remediation) : undefined,
         severity: diag.status,
         source: "doctor",
       });
     }
+  } else if (options.includeDoctor && doctorResult !== undefined && !doctorResult.ok) {
+    const doctorErr = redactInspectSecrets(doctorResult.error ?? "Doctor execution failed.");
+    state.outputChannel.appendLine(`[doctor] Failed: ${doctorErr}`);
+    treeEntries.push({
+      label: `Doctor scan failed: ${doctorErr}`,
+      remediation: "Run 'rovix doctor --json' in the terminal to inspect details.",
+      severity: "error",
+      source: "doctor",
+    });
   }
   state.diagnosticsTree.setEntries(treeEntries);
   state.outputChannel.appendLine(
@@ -229,9 +318,17 @@ async function resolveGenerateTargetDirectory(
 export async function runGenerateCommand(
   host: VsCodeHost,
   state: ExtensionState,
-  targetUri?: { readonly fsPath?: string | undefined },
+  targetUri?: unknown,
 ): Promise<boolean> {
-  const workspaceRoot = getWorkspaceRoot(host);
+  const targetFsPath =
+    typeof targetUri === "object" &&
+    targetUri !== null &&
+    "fsPath" in targetUri &&
+    typeof (targetUri as { readonly fsPath?: unknown }).fsPath === "string"
+      ? (targetUri as { readonly fsPath: string }).fsPath
+      : undefined;
+
+  const workspaceRoot = getWorkspaceRoot(host, targetFsPath);
   if (workspaceRoot === undefined) {
     await host.window.showErrorMessage("Open a RovixJS workspace folder before generating files.");
     return false;
@@ -246,7 +343,7 @@ export async function runGenerateCommand(
   const client = createCliClientForWorkspace(host, workspaceRoot);
   const compat = await client.checkCompatibility();
   if (!compat.compatible) {
-    await host.window.showErrorMessage(compat.message);
+    await host.window.showErrorMessage(redactInspectSecrets(compat.message));
     return false;
   }
 
@@ -275,8 +372,16 @@ export async function runGenerateCommand(
   const rawName = await host.window.showInputBox({
     placeHolder: "e.g. users or order-items",
     prompt: `Enter ${generatorType} name`,
+    validateInput: (value) => validateGeneratorInputName(value),
   });
   if (rawName === undefined || rawName.trim().length === 0) {
+    return false;
+  }
+
+  const trimmedName = rawName.trim();
+  const nameError = validateGeneratorInputName(trimmedName);
+  if (nameError !== undefined) {
+    await host.window.showErrorMessage(`Invalid ${generatorType} name: ${nameError}`);
     return false;
   }
 
@@ -295,16 +400,18 @@ export async function runGenerateCommand(
   }
   const style: ProgrammingStyle = pickedStyle.value;
 
-  const customDir = await resolveGenerateTargetDirectory(workspaceRoot, targetUri?.fsPath);
+  const customDir = await resolveGenerateTargetDirectory(workspaceRoot, targetFsPath);
   const genResult = await client.generate({
     directory: customDir,
-    name: rawName.trim(),
+    name: trimmedName,
     style,
     type: generatorType,
   });
 
   if (!genResult.ok || genResult.data === undefined || !genResult.data.success) {
-    const errMsg = genResult.data?.error ?? genResult.error ?? "Generation failed.";
+    const errMsg = redactInspectSecrets(
+      genResult.data?.error ?? genResult.error ?? "Generation failed.",
+    );
     await host.window.showErrorMessage(`RovixJS generate failed: ${errMsg}`);
     return false;
   }
@@ -313,11 +420,14 @@ export async function runGenerateCommand(
 
   const firstFile = genResult.data.writtenFiles[0];
   if (firstFile !== undefined) {
-    await host.window.showTextDocument(host.uriFile(join(workspaceRoot, firstFile)));
+    const safeFile = resolveSafeWorkspacePath(workspaceRoot, firstFile);
+    if (safeFile !== undefined) {
+      await host.window.showTextDocument(host.uriFile(safeFile));
+    }
   }
 
   await host.window.showInformationMessage(
-    `Generated ${generatorType} "${rawName.trim()}" (${String(genResult.data.writtenFiles.length)} file(s)).`,
+    `Generated ${generatorType} "${trimmedName}" (${String(genResult.data.writtenFiles.length)} file(s)).`,
   );
   return true;
 }
@@ -325,7 +435,13 @@ export async function runGenerateCommand(
 export async function runDoctorCommand(host: VsCodeHost, state: ExtensionState): Promise<boolean> {
   const ok = await refreshWorkspaceView(host, state, { includeDoctor: true, silent: false });
   if (ok) {
-    await host.window.showInformationMessage("RovixJS Doctor scan completed.");
+    if (state.lastDoctorHealthy === false) {
+      await host.window.showWarningMessage(
+        "RovixJS Doctor scan completed with errors. Review Project Health for details.",
+      );
+    } else {
+      await host.window.showInformationMessage("RovixJS Doctor scan completed.");
+    }
   }
   return ok;
 }

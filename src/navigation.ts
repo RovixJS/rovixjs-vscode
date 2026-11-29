@@ -1,6 +1,8 @@
 import { access, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import { resolveSafeWorkspacePath } from "./cli-protocol.js";
+
 import type { InspectReport } from "./cli-protocol.js";
 import type {
   VsCodeDefinitionProvider,
@@ -126,25 +128,43 @@ export class RovixTokenDefinitionProvider implements VsCodeDefinitionProvider {
 
     const token = this.report.tokens.find((t) => t.variableName === symbol);
     if (token !== undefined) {
+      const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, token.file);
+      if (targetPath === undefined) return undefined;
       const lineIndex = Math.max(0, token.line - 1);
       return {
         range: {
           end: { character: 0, line: lineIndex },
           start: { character: 0, line: lineIndex },
         },
-        uri: this.host.uriFile(join(this.report.projectRoot, token.file)),
+        uri: this.host.uriFile(targetPath),
       };
     }
 
     const component = this.report.components.find((c) => c.name === symbol);
     if (component !== undefined) {
+      const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, component.file);
+      if (targetPath === undefined) return undefined;
       const lineIndex = Math.max(0, component.line - 1);
       return {
         range: {
           end: { character: 0, line: lineIndex },
           start: { character: 0, line: lineIndex },
         },
-        uri: this.host.uriFile(join(this.report.projectRoot, component.file)),
+        uri: this.host.uriFile(targetPath),
+      };
+    }
+
+    const feature = this.report.features.find((f) => f.variableName === symbol);
+    if (feature !== undefined) {
+      const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, feature.file);
+      if (targetPath === undefined) return undefined;
+      const lineIndex = Math.max(0, feature.line - 1);
+      return {
+        range: {
+          end: { character: 0, line: lineIndex },
+          start: { character: 0, line: lineIndex },
+        },
+        uri: this.host.uriFile(targetPath),
       };
     }
 

@@ -1,3 +1,5 @@
+import { isAbsolute, relative, resolve } from "node:path";
+
 /**
  * Standalone RovixJS CLI JSON Protocol v1.0.0 contracts and fallback defaults.
  * Mirrors the versioned CLI contract exposed by @rovixjs/cli without importing
@@ -146,7 +148,7 @@ export interface InspectReport {
 }
 
 const SECRET_PATTERN =
-  /((?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|rediss):\/\/[^:\s"']+:[^@\s"']+@|Bearer\s+[A-Za-z0-9._-]+|(?:api[_-]?key|secret|password|token)\s*[:=]\s*["'][^"']{6,}["'])/gi;
+  /((?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|rediss|amqps?|https?):\/\/[^:\s"']+:[^@\s"']+@|Bearer\s+[A-Za-z0-9._-]+|(?:api[_-]?key|secret|password|token)\s*[:=]\s*["'][^"']{6,}["']|\b[A-Z0-9_]*(?:API_KEY|SECRET|PASSWORD|TOKEN)\s*=\s*[^\s"']{6,})/gi;
 
 export function redactInspectSecrets(text: string): string {
   return text.replace(SECRET_PATTERN, (match) => {
@@ -156,6 +158,58 @@ export function redactInspectSecrets(text: string): string {
     if (match.toLowerCase().startsWith("bearer ")) {
       return "Bearer ***";
     }
-    return match.replace(/[:=]\s*["'][^"']+["']/, '="***"');
+    if (/[:=]\s*["']/.test(match)) {
+      return match.replace(/[:=]\s*["'][^"']+["']/, '="***"');
+    }
+    return match.replace(/=\s*[^\s"']+/, "=***");
   });
+}
+
+const WINDOWS_RESERVED_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+const VALID_GENERATOR_NAME_REGEX = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * Validates a RovixJS generator component name before passing it to the CLI subprocess.
+ * Returns an error message when invalid, or undefined when valid.
+ */
+export function validateGeneratorInputName(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) {
+    return "Component name must not be empty.";
+  }
+  if (trimmed.includes("\0")) {
+    return "Component name must not contain null bytes.";
+  }
+  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
+    return 'Component name must not contain path separators or ".." sequences.';
+  }
+  if (WINDOWS_RESERVED_NAMES.test(trimmed)) {
+    return `Component name "${trimmed}" is a Windows reserved device name.`;
+  }
+  if (!VALID_GENERATOR_NAME_REGEX.test(trimmed)) {
+    return "Component name may only contain letters, numbers, hyphens, and underscores.";
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a relative or absolute candidate path and ensures it stays within rootDir.
+ * Returns undefined if the path escapes rootDir.
+ */
+export function resolveSafeWorkspacePath(
+  rootDir: string,
+  candidatePath: string,
+): string | undefined {
+  if (candidatePath.trim().length === 0 || candidatePath.includes("\0")) {
+    return undefined;
+  }
+  const resolvedRoot = resolve(rootDir);
+  const resolvedTarget = isAbsolute(candidatePath)
+    ? resolve(candidatePath)
+    : resolve(resolvedRoot, candidatePath);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    return undefined;
+  }
+  return resolvedTarget;
 }

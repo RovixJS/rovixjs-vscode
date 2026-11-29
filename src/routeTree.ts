@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { resolveSafeWorkspacePath } from "./cli-protocol.js";
 
 import type {
   InspectedComponent,
@@ -127,11 +127,14 @@ export class RovixRoutesTreeProvider implements VsCodeTreeDataProvider<RouteTree
     item.tooltip = `${route.method} ${route.fullPath}\n${route.file}:${String(route.line)} (${route.sourceKind})`;
     item.contextValue = "rovixRoute";
     if (this.report !== undefined) {
-      item.command = {
-        arguments: [join(this.report.projectRoot, route.file), route.line, route.column],
-        command: "rovix.navigateToLocation",
-        title: "Open Route",
-      };
+      const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, route.file);
+      if (targetPath !== undefined) {
+        item.command = {
+          arguments: [targetPath, route.line, route.column],
+          command: "rovix.navigateToLocation",
+          title: "Open Route",
+        };
+      }
     }
     return item;
   }
@@ -218,11 +221,14 @@ export class RovixFeaturesTreeProvider implements VsCodeTreeDataProvider<Feature
       item.description = `${element.feature.file}:${String(element.feature.line)}`;
       item.tooltip = `Feature "${element.feature.name}"\nExports: ${element.feature.exports.join(", ") || "none"}`;
       if (this.report !== undefined) {
-        item.command = {
-          arguments: [join(this.report.projectRoot, element.feature.file), element.feature.line, 1],
-          command: "rovix.navigateToLocation",
-          title: "Open Feature",
-        };
+        const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, element.feature.file);
+        if (targetPath !== undefined) {
+          item.command = {
+            arguments: [targetPath, element.feature.line, 1],
+            command: "rovix.navigateToLocation",
+            title: "Open Feature",
+          };
+        }
       }
       return item;
     }
@@ -232,11 +238,14 @@ export class RovixFeaturesTreeProvider implements VsCodeTreeDataProvider<Feature
       item.description = `"${element.token.tokenName}"`;
       item.tooltip = `createToken("${element.token.tokenName}") in ${element.token.file}:${String(element.token.line)}`;
       if (this.report !== undefined) {
-        item.command = {
-          arguments: [join(this.report.projectRoot, element.token.file), element.token.line, 1],
-          command: "rovix.navigateToLocation",
-          title: "Open Token",
-        };
+        const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, element.token.file);
+        if (targetPath !== undefined) {
+          item.command = {
+            arguments: [targetPath, element.token.line, 1],
+            command: "rovix.navigateToLocation",
+            title: "Open Token",
+          };
+        }
       }
       return item;
     }
@@ -244,13 +253,18 @@ export class RovixFeaturesTreeProvider implements VsCodeTreeDataProvider<Feature
     const { component } = element;
     const item = this.host.createTreeItem(component.name, 0);
     item.description = `${component.kind} (${component.style})`;
-    item.tooltip = `${component.name} [${component.kind}] in ${component.file}:${String(component.line)}`;
+    const injectSuffix =
+      component.injectTokens.length > 0 ? `\nInjects: ${component.injectTokens.join(", ")}` : "";
+    item.tooltip = `${component.name} [${component.kind}] in ${component.file}:${String(component.line)}${injectSuffix}`;
     if (this.report !== undefined) {
-      item.command = {
-        arguments: [join(this.report.projectRoot, component.file), component.line, 1],
-        command: "rovix.navigateToLocation",
-        title: "Open Component",
-      };
+      const targetPath = resolveSafeWorkspacePath(this.report.projectRoot, component.file);
+      if (targetPath !== undefined) {
+        item.command = {
+          arguments: [targetPath, component.line, 1],
+          command: "rovix.navigateToLocation",
+          title: "Open Component",
+        };
+      }
     }
     return item;
   }

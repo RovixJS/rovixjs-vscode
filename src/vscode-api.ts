@@ -71,6 +71,7 @@ export interface VsCodeCompletionItem {
   detail?: string | undefined;
   documentation?: string | undefined;
   insertText?: string | undefined;
+  readonly isSnippet?: boolean | undefined;
   kind?: number | undefined;
   label: string;
   sortText?: string | undefined;
@@ -173,6 +174,7 @@ export interface VsCodeHost {
     showInputBox(options: {
       readonly placeHolder?: string | undefined;
       readonly prompt?: string | undefined;
+      readonly validateInput?: ((value: string) => string | undefined) | undefined;
       readonly value?: string | undefined;
     }): Promise<string | undefined>;
     showQuickPick<T extends VsCodeQuickPickItem>(

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { redactInspectSecrets } from "./cli-protocol.js";
+import { redactInspectSecrets, resolveSafeWorkspacePath } from "./cli-protocol.js";
 
 import type { DoctorDiagnostic, DoctorReport, InspectReport } from "./cli-protocol.js";
 import type {
@@ -64,7 +64,10 @@ export function applyWorkspaceDiagnostics(
       const targetFile =
         diag.file === "."
           ? join(workspaceRoot, "package.json")
-          : join(snapshot.inspectReport.projectRoot, diag.file);
+          : resolveSafeWorkspacePath(snapshot.inspectReport.projectRoot, diag.file);
+      if (targetFile === undefined) {
+        continue;
+      }
       const lineIdx = Math.max(0, diag.line - 1);
       const colIdx = Math.max(0, diag.column - 1);
       const message = diag.remediation
@@ -89,7 +92,11 @@ export function applyWorkspaceDiagnostics(
       if (diag.status !== "error" && diag.status !== "warn") {
         continue;
       }
-      const targetFile = diag.file ?? join(workspaceRoot, "package.json");
+      const targetFile =
+        diag.file !== undefined
+          ? (resolveSafeWorkspacePath(workspaceRoot, diag.file) ??
+            join(workspaceRoot, "package.json"))
+          : join(workspaceRoot, "package.json");
       const message = diag.remediation
         ? `[${diag.title}] ${redactInspectSecrets(diag.message)} Remediation: ${redactInspectSecrets(diag.remediation)}`
         : `[${diag.title}] ${redactInspectSecrets(diag.message)}`;
@@ -117,8 +124,10 @@ export function applyWorkspaceDiagnostics(
 }
 
 export interface DiagnosticTreeEntry {
+  readonly column?: number | undefined;
   readonly file?: string | undefined;
   readonly label: string;
+  readonly line?: number | undefined;
   readonly remediation?: string | undefined;
   readonly severity: "pass" | "warn" | "error" | "info";
   readonly source: "doctor" | "inspect" | "trust" | "compatibility";
@@ -159,14 +168,16 @@ export class RovixDiagnosticsTreeProvider implements VsCodeTreeDataProvider<Diag
   }
 
   getTreeItem(element: DiagnosticTreeEntry): VsCodeTreeItem {
-    const item = this.host.createTreeItem(element.label, 0);
+    const safeLabel = redactInspectSecrets(element.label);
+    const safeRemediation =
+      element.remediation !== undefined ? redactInspectSecrets(element.remediation) : undefined;
+    const item = this.host.createTreeItem(safeLabel, 0);
     item.description = `[${element.severity.toUpperCase()}] ${element.source}`;
-    item.tooltip = element.remediation
-      ? `${element.label}\nRemediation: ${element.remediation}`
-      : element.label;
+    item.tooltip =
+      safeRemediation !== undefined ? `${safeLabel}\nRemediation: ${safeRemediation}` : safeLabel;
     if (element.file !== undefined) {
       item.command = {
-        arguments: [element.file, 1, 1],
+        arguments: [element.file, element.line ?? 1, element.column ?? 1],
         command: "rovix.navigateToLocation",
         title: "Open File",
       };

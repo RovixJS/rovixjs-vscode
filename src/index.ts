@@ -2,6 +2,8 @@ export {
   DEFAULT_GENERATOR_TYPES,
   DEFAULT_PROGRAMMING_STYLES,
   redactInspectSecrets,
+  resolveSafeWorkspacePath,
+  validateGeneratorInputName,
   type CliCommand,
   type CliProtocolCapabilities,
   type CliProtocolHandshake,
